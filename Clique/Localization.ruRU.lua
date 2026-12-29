@@ -14,6 +14,9 @@ if GetLocale() == "ruRU" then
 	L.RACIAL_PASSIVE          = "Пассивный расовый навык"
 	L.PASSIVE                 = SPELL_PASSIVE
 
+	L.CLIQUE_BINDINGS = "Назначения Clique"
+	L.CLICKSET_CONFLICTS = "Неактивные назначения"
+	L.CLICKSET_CONFLICT_NOTICE = "Некоторые сочетания уже заняты. Сохранённые варианты можно посмотреть командой /clique showbindings."
 	L.CLICKSET_DEFAULT        = "Стандартный"
 	L.CLICKSET_HARMFUL        = "Вредящие действия"
 	L.CLICKSET_HELPFUL        = "Помогающие действия"
