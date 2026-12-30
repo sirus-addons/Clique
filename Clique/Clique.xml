@@ -73,18 +73,18 @@
 				</Size>
 				<Scripts>
 				  <OnTextChanged>
-					local scrollBar = getglobal(this:GetParent():GetName().."ScrollBar")
-					this:GetParent():UpdateScrollChildRect();
+					local scrollBar = getglobal(self:GetParent():GetName().."ScrollBar")
+					self:GetParent():UpdateScrollChildRect();
 					local min;
 					local max;
 					min, max = scrollBar:GetMinMaxValues();
-					if ( max > 0 and (this.max ~= max) ) then
-					this.max = max;
+					if ( max > 0 and (self.max ~= max) ) then
+					self.max = max;
 					scrollBar:SetValue(max);
 					end
 				  </OnTextChanged>
 				  <OnEscapePressed>
-					this:ClearFocus();
+					self:ClearFocus();
 				  </OnEscapePressed>
 				</Scripts>
 				<FontString inherits="GameFontHighlightSmall"/>

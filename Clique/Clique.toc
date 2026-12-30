@@ -1,8 +1,9 @@
-## Interface: 30300 
+## Interface: 50400
+## X-SIRUS-VERSION: 1
 ## Title: Clique
-## Author: Cladhaire
+## Author: Sirus
 ## Version: r143
-## Notes: |@Version: 6@|Simply powerful click-casting interface
+## Notes: Simply powerful click-casting interface
 ## SavedVariables: CliqueDB
 ## OptionalDeps: Dongle
 ## X-Curse-Packaged-Version: r143-release

@@ -20,7 +20,7 @@ function Clique:OptionsOnLoad()
         GameTooltip:Hide()
     end
 
-    for i=1,12 do
+    for i=1,SPELLS_PER_PAGE do
         local parent = getglobal("SpellButton"..i)
         local button = CreateFrame("Button", "SpellButtonCliqueCover"..i, parent)
         button:SetID(parent:GetID())
@@ -30,14 +30,10 @@ function Clique:OptionsOnLoad()
         button:SetScript("OnClick", onclick)
         button:SetScript("OnEnter", function(self)
 			local parent = self:GetParent()
-            if parent:IsEnabled() == 1 then
-                local link = parent.data and GetSpellLink(parent.data)
+            local slot = Clique:GetBookSpell(parent)
+            if slot then
                 GameTooltip:SetOwner(parent, "ANCHOR_RIGHT")
-                if link then
-                    GameTooltip:SetHyperlink(link)
-                end
-            else
-                button:GetHighlightTexture():Hide()
+                GameTooltip:SetSpellBookItem(slot, SpellBookFrame.bookType)
             end
 		end)
         button:SetScript("OnLeave", onleave)
@@ -46,10 +42,9 @@ function Clique:OptionsOnLoad()
         self.spellbuttons[i] = button
     end
 
-    CreateFrame("CheckButton", "CliquePulloutTab", SpellButton1, "SpellBookSkillLineTabTemplate")
-    CliquePulloutTab:SetNormalTexture("Interface\\AddOns\\Clique\\Images\\CliqueIcon")
+    CreateFrame("CheckButton", "CliquePulloutTab", SpellBookFrame, "SpellBookSkillLineTabTemplate")
+    CliquePulloutTab:SetNormalTexture("Interface\\AddOns\\Clique\\images\\CliqueIcon")
     CliquePulloutTab:SetScript("OnClick", function() Clique:Toggle() end)
-    CliquePulloutTab:SetScript("OnEnter", function() local i = 1 end)
     CliquePulloutTab:SetScript("OnShow", function()
 		Clique.inuse = nil
         for k,v in pairs(self.clicksets) do
@@ -103,6 +98,7 @@ function Clique:OptionsOnLoad()
     CliqueFlashFrame.texture = texture
 
     CliquePulloutTab:Show()
+    hooksecurefunc("SpellBookFrame_UpdateSkillLineTabs", function() Clique:LEARNED_SPELL_IN_TAB() end)
 
 	-- Hook the container buttons
 	local containerFunc = function(button)
@@ -162,27 +158,50 @@ function Clique:OptionsOnLoad()
 	hooksecurefunc("PaperDollItemSlotButton_OnModifiedClick", dollFunc)
 end
 
-function Clique:LEARNED_SPELL_IN_TAB()
-    local num = SpellBookFrame_GetLastNonSpecialTabIndex()
+function Clique:LEARNED_SPELL_IN_TAB(event)
+    if InCombatLockdown() then
+        self.pendingTab = true
+        return
+    end
+    if event or self.pendingTab then self:IdentifyBookSpells() end
+    self.pendingTab = nil
+    local tab
+    for i = 1, GetNumSpellTabs() do
+        local current = _G["SpellBookSkillLineTab"..i]
+        if current and current:IsShown() then tab = current end
+    end
     CliquePulloutTab:ClearAllPoints()
-    CliquePulloutTab:SetPoint("TOPLEFT","SpellBookSkillLineTab"..(num),"BOTTOMLEFT",0,-17)
+    if tab then
+        CliquePulloutTab:SetPoint("TOPLEFT", tab, "BOTTOMLEFT", 0, -17)
+    else
+        CliquePulloutTab:SetPoint("TOPLEFT", SpellBookFrame, "TOPRIGHT", 0, -75)
+    end
+    if CliqueFrame then self:ToggleSpellBookButtons() end
 end
 
 function Clique:ToggleSpellBookButtons()
-   local method = CliqueFrame:IsVisible() and "Show" or "Hide"
+    local book = SpellBookFrame.bookType
+    local visible = CliqueFrame:IsVisible() and (book == BOOKTYPE_SPELL or book == BOOKTYPE_PET)
+    local method = visible and "Show" or "Hide"
    local buttons = self.spellbuttons
-   for i=1,12 do
+   for i=1,#buttons do
       buttons[i][method](buttons[i])
    end
 end
 
 function Clique:Toggle()
+    if InCombatLockdown() and not (CliqueFrame and CliqueFrame:IsShown()) then
+        CliquePulloutTab:SetChecked(nil)
+        StaticPopup_Show("CLIQUE_COMBAT_LOCKDOWN")
+        return
+    end
     if not CliqueFrame then
         Clique:CreateOptionsFrame()
 		CliqueFrame:Hide()
 		CliqueFrame:Show()
-	else
-        if CliqueFrame:IsVisible() then
+        CliquePulloutTab:SetChecked(true)
+    else
+        if CliqueFrame:IsShown() then
             CliqueFrame:Hide()
 			CliquePulloutTab:SetChecked(nil)
         else
@@ -283,9 +302,10 @@ function Clique:CreateOptionsFrame()
 		end
 	end)
 
-	CliqueFrame:SetScript("OnShow", function(self)
+	CliqueFrame:HookScript("OnShow", function(self)
 		if InCombatLockdown() then
-			Clique:Toggle()
+            self:Hide()
+            CliquePulloutTab:SetChecked(nil)
 			return
 		end
 		local parent = self:GetParent()
@@ -296,7 +316,7 @@ function Clique:CreateOptionsFrame()
 	CliqueFrame:SetScript("OnHide", function() Clique:ToggleSpellBookButtons() end)
 	CliqueFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
 	CliqueFrame:SetScript("OnEvent", function(self, event, ...)
-		if self:IsVisible() then
+		if self:IsShown() then
 			Clique:Toggle()
 		end
 	end)
@@ -405,16 +425,13 @@ function Clique:CreateOptionsFrame()
 		else
 			self.textlistSelected = offset + button.id
 		end
-		if self.textlist == "FRAMES" then
-			local name = button.name:GetText()
-			local frame = getglobal(name)
-			if button:GetChecked() then
-				self.profile.blacklist[name] = nil
-				self:RegisterFrame(getglobal(name))
-			else
-				self:UnregisterFrame(frame)
-				self.profile.blacklist[name] = true
-			end
+        if self.textlist == "FRAMES" and not InCombatLockdown() then
+            local name = button.name:GetText()
+            local frame = _G[name]
+            if frame then
+                self.profile.blacklist[name] = not button:GetChecked() or nil
+                self:RegisterFrame(frame)
+            end
 		end
         Clique:TextListScrollUpdate()
     end
@@ -444,14 +461,14 @@ function Clique:CreateOptionsFrame()
         entry:SetScript("OnEnter", onenter)
         entry:SetScript("OnLeave", onleave)
 
-		local texture = entry:CreateTexture("ARTWORK")
+		local texture = entry:CreateTexture(nil, "ARTWORK")
 		texture:SetTexture("Interface\\Buttons\\UI-CheckBox-Up")
 		texture:SetPoint("LEFT", 0, 0)
 		texture:SetHeight(26)
 		texture:SetWidth(26)
 		entry:SetNormalTexture(texture)
 
-		local texture = entry:CreateTexture("ARTWORK")
+		local texture = entry:CreateTexture(nil, "ARTWORK")
 		texture:SetTexture("Interface\\Buttons\\UI-CheckBox-Highlight")
 		texture:SetPoint("LEFT", 0, 0)
 		texture:SetHeight(26)
@@ -459,7 +476,7 @@ function Clique:CreateOptionsFrame()
 		texture:SetBlendMode("ADD")
 		entry:SetHighlightTexture(texture)
 
-		local texture = entry:CreateTexture("ARTWORK")
+		local texture = entry:CreateTexture(nil, "ARTWORK")
 		texture:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
 		texture:SetPoint("LEFT", 0, 0)
 		texture:SetHeight(26)
@@ -661,14 +678,14 @@ function Clique:CreateOptionsFrame()
 		button:SetHeight(20)
 		button:SetWidth(150)
 
-		local texture = button:CreateTexture("ARTWORK")
+		local texture = button:CreateTexture(nil, "ARTWORK")
 		texture:SetTexture("Interface\\AddOns\\Clique\\images\\RadioEmpty")
 		texture:SetPoint("LEFT", 0, 0)
 		texture:SetHeight(26)
 		texture:SetWidth(26)
 		button:SetNormalTexture(texture)
 
-		local texture = button:CreateTexture("ARTWORK")
+		local texture = button:CreateTexture(nil, "ARTWORK")
 		texture:SetTexture("Interface\\AddOns\\Clique\\images\\RadioChecked")
 		texture:SetPoint("LEFT", 0, 0)
 		texture:SetHeight(26)
@@ -676,7 +693,7 @@ function Clique:CreateOptionsFrame()
 		texture:SetBlendMode("ADD")
 		button:SetHighlightTexture(texture)
 
-		local texture = button:CreateTexture("ARTWORK")
+		local texture = button:CreateTexture(nil, "ARTWORK")
 		texture:SetTexture("Interface\\AddOns\\Clique\\images\\RadioChecked")
 		texture:SetPoint("LEFT", 0, 0)
 		texture:SetHeight(26)
@@ -686,12 +703,6 @@ function Clique:CreateOptionsFrame()
 		button.name = button:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 		button.name:SetPoint("LEFT", 25, 0)
 		button.name:SetJustifyH("LEFT")
-
-		local entry = buttons[1]
-		local name = "CliqueRadioButton"..entry.type
-		local button = CreateFrame("CheckButton", name, CliqueCustomFrame)
-		button:SetHeight(22)
-		button:SetWidth(150)
 	end
 
 	local entry = buttons[1]
@@ -724,7 +735,7 @@ function Clique:CreateOptionsFrame()
     button:SetWidth(175)
     button:SetText(L.SET_BINDING)
     button:SetPoint("TOP", CliqueCustomHelpText, "BOTTOM", 40, -10)
-    button:SetScript("OnClick", function(self) Clique:CustomBinding_OnClick(self) end )
+    button:SetScript("OnClick", function(self, mouseButton) Clique:CustomBinding_OnClick(self, mouseButton) end)
 	button:RegisterForClicks("AnyUp")
 
 	-- Button for icon selection
@@ -996,7 +1007,12 @@ function Clique:CreateOptionsFrame()
 		FauxScrollFrame_OnVerticalScroll(self, offset, MACRO_ICON_ROW_HEIGHT, updateicons)
 	end)
 
-	CliqueIconSelectFrame:SetScript("OnShow", function(self)
+    CliqueIconSelectFrame:RegisterEvent("MACRO_ICON_CATALOGUE_STATE_CHANGED")
+    CliqueIconSelectFrame:SetScript("OnEvent", function(self)
+        Clique.macroIcons = nil
+        if self:IsVisible() then Clique:UpdateIconFrame() end
+    end)
+    CliqueIconSelectFrame:SetScript("OnShow", function(self)
 		local parent = self:GetParent()
 		self:SetFrameLevel(parent:GetFrameLevel() + 5)
 		Clique:UpdateIconFrame()
@@ -1049,11 +1065,11 @@ function Clique:ListScrollUpdate()
 end
 
 local sortFunc = function(a,b)
-    local numA = tonumber(a.button) or 0
-    local numB = tonumber(b.button) or 0
+    local numA = tonumber(tostring(a.button):match("%d+$")) or 0
+    local numB = tonumber(tostring(b.button):match("%d+$")) or 0
 
     if numA == numB then
-        return a.modifier < b.modifier
+        return (a.modifier or "") < (b.modifier or "")
     else
         return numA < numB
     end
@@ -1097,21 +1113,23 @@ function Clique:ValidateButtons()
 end
 
 function Clique:FillListEntry(frame, idx)
-    local entry, rank = self.sortList[idx]
-	if tonumber(entry.arg2) then
-		rank = string.format("Rank %d", entry.arg2)
-	elseif entry.arg2 then
-		rank = entry.arg2
-	end
+    local entry = self.sortList[idx]
+    local first, second = self:GetBindingArguments(entry)
+    local rank = second
+    if entry.type == "spell" and entry.arg3 then
+        rank = tostring(second)..", "..tostring(entry.arg3)
+    elseif tonumber(second) then
+        rank = string.format("%s %d", L.RANK, second)
+    end
 
     local type = string.format("%s%s", string.upper(string.sub(entry.type, 1, 1)), string.sub(entry.type, 2))
 	local button = entry.button
 
     frame.icon:SetTexture(entry.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
-	frame.binding:SetText(entry.modifier..self:GetButtonText(button))
+	frame.binding:SetText((entry.modifier or "")..self:GetButtonText(button))
 
-	local arg1 = tostring(entry.arg1)
-	local arg2 = tostring(entry.arg2)
+	local arg1 = tostring(first)
+	local arg2 = tostring(second)
 	local arg3 = tostring(entry.arg3)
 	local arg4 = tostring(entry.arg4)
 	local arg5 = tostring(entry.arg5)
@@ -1157,14 +1175,14 @@ function Clique:FillListEntry(frame, idx)
 end
 
 function Clique:ButtonOnClick(button)
+    if InCombatLockdown() and button ~= CliqueButtonClose then
+        StaticPopup_Show("CLIQUE_COMBAT_LOCKDOWN")
+        return
+    end
     local entry = self.sortList[self.listSelected]
 
     if button == CliqueButtonDelete then
-        if InCombatLockdown() then
-            StaticPopup_Show("CLIQUE_COMBAT_LOCKDOWN")
-            return
-        end
-
+        if not entry then return end
         self.editSet[entry.modifier..entry.button] = nil
         local len = table.getn(self.sortList) - 1
 
@@ -1172,9 +1190,7 @@ function Clique:ButtonOnClick(button)
             self.listSelected = len
         end
 
-		self:DeleteAction(entry)
 		self:UpdateClicks()
-		self:PLAYER_REGEN_ENABLED()
 		entry = nil
 
         self:ListScrollUpdate()
@@ -1256,8 +1272,9 @@ function Clique:ButtonOnClick(button)
 
 		self.customEntry.type = entry.type
 
-		CliqueCustomArg1:SetText(entry.arg1 or "")
-		CliqueCustomArg2:SetText(entry.arg2 or "")
+        local first, second = self:GetBindingArguments(entry)
+        CliqueCustomArg1:SetText(first or "")
+        CliqueCustomArg2:SetText(second or "")
 		CliqueCustomArg3:SetText(entry.arg3 or "")
 		CliqueCustomArg4:SetText(entry.arg4 or "")
 		CliqueCustomArg5:SetText(entry.arg5 or "")
@@ -1266,7 +1283,7 @@ function Clique:ButtonOnClick(button)
 		CliqueCustomButtonIcon.icon:SetTexture(entry.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
 
 		CliqueCustomButtonBinding.modifier = entry.modifier
-		CliqueCustomButtonBinding.button = self:GetButtonNumber(entry.button)
+        CliqueCustomButtonBinding.button = entry.button
 		CliqueCustomButtonBinding:SetText(string.format("%s%s", entry.modifier, self:GetButtonText(entry.button)))
 
 		self.editEntry = entry
@@ -1303,16 +1320,14 @@ function Clique:ButtonOnClick(button)
 
 		if entry.type == "macro" then
 			local text = CliqueMultiScrollFrameEditBox:GetText()
-			if text ~= "" then
-				entry.arg2 = text
-			end
+            entry.arg2 = text ~= "" and text or nil
 		end
 
 		local pattern = "Hitem.+|h%[(.+)%]|h"
 		if entry.arg1 and string.find(entry.arg1, pattern) then
 			entry.arg1 = select(3, string.find(entry.arg1, pattern))
 		end
-		if entry.arg2 and string.find(entry.arg2, pattern) then
+		if entry.type ~= "macro" and entry.arg2 and string.find(entry.arg2, pattern) then
 			entry.arg2 = select(3, string.find(entry.arg2, pattern))
 		end
 		if entry.arg3 and string.find(entry.arg3, pattern) then
@@ -1337,7 +1352,7 @@ function Clique:ButtonOnClick(button)
 			issue = "You must supply an action button number when creating a custom \"action\"."
 		elseif entry.type == "pet" and not entry.arg1 then
 			issue = "You must supply a pet action button number when creating a custom action \"pet\"."
-		elseif entry.type == "spell" and not (entry.arg1 or (entry.arg2 and entry.arg3) or entry.arg4) then
+        elseif entry.type == "spell" and not entry.arg1 then
 			issue = "You must supply either a spell name and optionally an item slot/bag or name to consume when creating a \"spell\" action."
 		elseif entry.type == "item" and not ((entry.arg1 and entry.arg2) or entry.arg3) then
 			issue = "You must supply either a bag/slot, or an item name to use."
@@ -1356,18 +1371,29 @@ function Clique:ButtonOnClick(button)
 		end
 
 		-- Delete the one we're editing, if that's the case
-		if self.editEntry then
+        local bound = self:CheckBinding(entry.modifier..entry.button)
+        if bound and bound ~= self.editEntry then
+            StaticPopup_Show("CLIQUE_BINDING_PROBLEM")
+            return
+        end
+        if self.editEntry then
+            if entry.bookSpell or entry.petSpell then
+                local first, second = self:GetBindingArguments(self.editEntry)
+                if entry.type == "spell" and not entry.arg3 and entry.arg1 == first and entry.arg2 == second then
+                    entry.arg1, entry.arg2 = self.editEntry.arg1, self.editEntry.arg2
+                else
+                    entry.bookSpell, entry.petSpell = nil, nil
+                end
+            end
 			local key = self.editEntry.modifier..self.editEntry.button
 			self.editSet[key] = nil
-			self:DeleteAction(self.editEntry)
-			self:UpdateClicks()
 			self.editEntry = nil
 		end
 
 		local key = entry.modifier..entry.button
 		self.editSet[key] = entry
+        if entry.type == "spell" and not entry.bookSpell then self:IdentifyBookSpells() end
 		self:UpdateClicks()
-		self:PLAYER_REGEN_ENABLED()
 		self:ButtonOnClick(CliqueCustomButtonCancel)
 	end
 
@@ -1378,11 +1404,9 @@ end
 local click_func = function(self) Clique:DropDown_OnClick(self) end
 
 function Clique:DropDown_Initialize()
-    local info = {}
-
-    for k,v in pairs(work) do
-        info = {}
-        info.text = v
+    for _, v in ipairs(work) do
+        local info = {}
+        info.text = self:GetClickSetLabel(v)
         info.value = self.clicksets[v]
         info.func = click_func
         UIDropDownMenu_AddButton(info)
@@ -1390,7 +1414,16 @@ function Clique:DropDown_Initialize()
 end
 
 function Clique:DropDown_OnClick(frame)
-	UIDropDownMenu_SetSelectedValue(CliqueDropDown, frame.value)
+    if InCombatLockdown() then return end
+    local current = false
+    for _, set in pairs(self.clicksets) do
+        if set == frame.value then current = true break end
+    end
+    if not current then return end
+    if self.editSet ~= frame.value and (self.editEntry or CliqueCustomFrame:IsShown()) then
+        self:ButtonOnClick(CliqueCustomButtonCancel)
+    end
+    UIDropDownMenu_SetSelectedValue(CliqueDropDown, frame.value)
 	Clique.editSet = frame.value
 	self.listSelected = 0
 	Clique:ListScrollUpdate()
@@ -1401,21 +1434,20 @@ function Clique:DropDown_OnShow(frame)
 	for k,v in pairs(self.clicksets) do
 		table.insert(work, k)
 	end
-	table.sort(work)
+    table.sort(work, function(a, b) return self:GetClickSetLabel(a) < self:GetClickSetLabel(b) end)
 
 	UIDropDownMenu_Initialize(frame, function() Clique:DropDown_Initialize() end);
 	UIDropDownMenu_SetSelectedValue(CliqueDropDown, self.editSet)
 	Clique:ListScrollUpdate()
 end
 
-function Clique:CustomBinding_OnClick(frame)
-	-- This handles the binding click
-	local mod = self:GetModifierText()
-	local button = arg1
+function Clique:CustomBinding_OnClick(frame, button)
+    if not button or InCombatLockdown() then return end
+    local mod = self:GetModifierText()
 
-	if self.editSet == self.clicksets[L.CLICKSET_HARMFUL] then
+	if self.editSet == self.clicksets.harmful then
 		button = string.format("%s%d", "harmbutton", self:GetButtonNumber(button))
-	elseif self.editSet == self.clicksets[L.CLICKSET_HELPFUL] then
+	elseif self.editSet == self.clicksets.helpful then
 		button = string.format("%s%d", "helpbutton", self:GetButtonNumber(button))
 	else
 		button = self:GetButtonNumber(button)
@@ -1424,19 +1456,7 @@ function Clique:CustomBinding_OnClick(frame)
 	self.customEntry.modifier = mod
 	self.customEntry.button = button
 
-	local localizedButtonName
-	if arg1 == "LeftButton" then
-		localizedButtonName = L.LEFT_BUTTON
-	elseif arg1 == "RightButton" then
-		localizedButtonName = L.RIGHT_BUTTON
-	elseif arg1 == "MiddleButton" then
-		localizedButtonName = L.MIDDLE_BUTTON
-	elseif arg1 == "Button5" then
-		localizedButtonName = L.BUTTON5
-	elseif arg1 == "Button4" then
-		localizedButtonName = L.BUTTON4
-	end
-	frame:SetText(string.format("%s%s", mod, localizedButtonName or arg1))
+    frame:SetText(mod..self:GetButtonText(button))
 end
 
 local buttonSetup = {
@@ -1513,7 +1533,8 @@ function Clique:CustomRadio(button)
 		CliqueCustomArg3:Hide()
 		CliqueCustomArg4:Hide()
 		CliqueCustomArg5:Hide()
-		CliqueCustomButtonBinding:SetText(L.SET_BINDING)
+        CliqueMulti:Hide()
+        CliqueCustomButtonBinding:SetText(L.SET_BINDING)
 		return
 	end
 
@@ -1557,13 +1578,24 @@ function Clique:CustomRadio(button)
 end
 
 function Clique:UpdateIconFrame()
-    local MAX_MACROS = 18;
     local NUM_MACRO_ICONS_SHOWN = 20;
     local NUM_ICONS_PER_ROW = 5;
     local NUM_ICON_ROWS = 4;
     local MACRO_ICON_ROW_HEIGHT = 36;
     local macroPopupOffset = FauxScrollFrame_GetOffset(CliqueIconScrollFrame);
-    local numMacroIcons = GetNumMacroIcons();
+    if not self.macroIcons then
+        local icons, items = {}, {}
+        GetMacroIcons(icons)
+        GetMacroItemIcons(items)
+        for _, texture in ipairs(items) do table.insert(icons, texture) end
+        self.macroIcons = icons
+    end
+    local numMacroIcons = #self.macroIcons
+    local maxOffset = math.max(0, math.ceil(numMacroIcons / NUM_ICONS_PER_ROW) - NUM_ICON_ROWS)
+    if macroPopupOffset > maxOffset then
+        macroPopupOffset = maxOffset
+        FauxScrollFrame_SetOffset(CliqueIconScrollFrame, maxOffset)
+    end
 	local macroPopupIcon,macroPopupButton
 
     -- Icon list
@@ -1577,7 +1609,7 @@ function Clique:UpdateIconFrame()
 
         local index = (macroPopupOffset * NUM_ICONS_PER_ROW) + i;
         if ( index <= numMacroIcons ) then
-            macroPopupIcon:SetTexture(GetMacroIconInfo(index));
+            macroPopupIcon:SetTexture(self.macroIcons[index])
             macroPopupButton:Show();
         else
             macroPopupIcon:SetTexture("");
@@ -1653,7 +1685,7 @@ StaticPopupDialogs["CLIQUE_NEW_PROFILE"] = {
 		getglobal(self:GetName().."EditBox"):SetFocus();
 	end,
 	EditBoxOnEnterPressed = function(self)
-		if ( getglobal(self:GetParent():GetName().."Button1"):IsEnabled() == 1 ) then
+		if ( getglobal(self:GetParent():GetName().."Button1"):IsEnabled() ) then
 			Clique.db:SetProfile(self:GetText())
 			self:GetParent():Hide();
 		end
@@ -1679,7 +1711,6 @@ StaticPopupDialogs["CLIQUE_DELETE_PROFILE"] = {
 	button2 = TEXT(CANCEL),
 	OnAccept = function(self)
 		Clique.db:DeleteProfile(getglobal(self:GetName().."EditBox"):GetText())
-		Clique:DropDownProfile_OnShow()
 	end,
 	timeout = 0,
 	whileDead = 1,
@@ -1693,15 +1724,14 @@ StaticPopupDialogs["CLIQUE_DELETE_PROFILE"] = {
 		getglobal(self:GetName().."EditBox"):SetFocus();
 	end,
 	OnHide = function(self)
-		if ( ChatFrameEditBox:IsVisible() ) then
+		if ( ChatFrameEditBox and ChatFrameEditBox:IsVisible() ) then
 			ChatFrameEditBox:SetFocus();
 		end
 		getglobal(self:GetName().."EditBox"):SetText("");
 	end,
 	EditBoxOnEnterPressed = function(self)
-		if ( getglobal(self:GetParent():GetName().."Button1"):IsEnabled() == 1 ) then
+		if ( getglobal(self:GetParent():GetName().."Button1"):IsEnabled() ) then
 			Clique.db:DeleteProfile(self:GetText())
-			Clique:DropDownProfile_OnShow()
 			self:GetParent():Hide();
 		end
 	end,
@@ -1830,14 +1860,14 @@ local function makeCheckbox(parent, name, text, width)
         GameTooltip:Hide()
     end)
 
-    local texture = entry:CreateTexture("ARTWORK")
+    local texture = entry:CreateTexture(nil, "ARTWORK")
     texture:SetTexture("Interface\\Buttons\\UI-CheckBox-Up")
     texture:SetPoint("LEFT", 0, 0)
     texture:SetHeight(26)
     texture:SetWidth(26)
     entry:SetNormalTexture(texture)
 
-    local texture = entry:CreateTexture("ARTWORK")
+    local texture = entry:CreateTexture(nil, "ARTWORK")
     texture:SetTexture("Interface\\Buttons\\UI-CheckBox-Highlight")
     texture:SetPoint("LEFT", 0, 0)
     texture:SetHeight(26)
@@ -1845,7 +1875,7 @@ local function makeCheckbox(parent, name, text, width)
     texture:SetBlendMode("ADD")
     entry:SetHighlightTexture(texture)
 
-    local texture = entry:CreateTexture("ARTWORK")
+    local texture = entry:CreateTexture(nil, "ARTWORK")
     texture:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
     texture:SetPoint("LEFT", 0, 0)
     texture:SetHeight(26)
@@ -1895,7 +1925,10 @@ function Clique:CreateOptionsWidgets(parent)
 			local function OnClick(self)
 				UIDropDownMenu_SetSelectedID(priDropdown, self:GetID())
 				Clique.db.char["profile_"..i] = self.value
-				Clique:UpdateClicks()
+                if C_Talent.GetActiveTalentGroup() == i then
+                    Clique.talentGroup = nil
+                    Clique:PLAYER_TALENT_UPDATE()
+                end
 			end
 
 			local work = {}
@@ -1938,14 +1971,14 @@ function Clique:CreateOptionsWidgets(parent)
         CliqueOptionsCompactRaid:SetChecked(compactraid)
 
         if switchSpec then
-			local numTalentGroups = Clique.numTalentGroups or 0
+            local numTalentGroups = math.min(Clique.numTalentGroups or 0, #dropdowns)
 			for i = 1, numTalentGroups do
 				dropdowns[i]:Show()
 
 				if not Clique.db.char["profile_"..i] then
 					Clique.db.char["profile_"..i] = Clique.db.keys.profile
 				end
-
+                UIDropDownMenu_SetSelectedValue(dropdowns[i], Clique.db.char["profile_"..i])
 				height = height + 24
 			end
 
@@ -1961,6 +1994,7 @@ function Clique:CreateOptionsWidgets(parent)
 		self:SetHeight(math.max(height, 180))
     end
 
+    parent.RefreshOptions = refreshOptions
     parent:SetScript("OnShow", refreshOptions)
     switchSpec:SetScript("OnClick", function(self)
         if Clique.db.char.switchSpec then
@@ -1968,8 +2002,9 @@ function Clique:CreateOptionsWidgets(parent)
         else
             Clique.db.char.switchSpec = true
         end
+        Clique.talentGroup = nil
+        Clique:PLAYER_TALENT_UPDATE()
         refreshOptions(parent)
-        Clique:UpdateClicks()
     end)
     downClick:SetScript("OnClick", function(self)
         if Clique.db.char.downClick then

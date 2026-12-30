@@ -13,6 +13,9 @@ if GetLocale() then
 	L.RACIAL_PASSIVE          = "Racial Passive"
 	L.PASSIVE                 = SPELL_PASSIVE
 
+	L.CLIQUE_BINDINGS = "Clique bindings"
+	L.CLICKSET_CONFLICTS = "Inactive bindings"
+	L.CLICKSET_CONFLICT_NOTICE = "Some bindings overlapped. To view the saved alternatives, use /clique showbindings."
 	L.CLICKSET_DEFAULT        = "Default"
 	L.CLICKSET_HARMFUL        = "Harmful actions"
 	L.CLICKSET_HELPFUL        = "Helpful actions"
